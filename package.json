@@ -1,0 +1,44 @@
+{
+  "name": "pi-rlm",
+  "version": "0.1.0",
+  "description": "Recursive Language Models for pi: a persistent Python REPL with rlm() sub-agent recursion, as a single extension",
+  "license": "MIT",
+  "type": "module",
+  "pi": {
+    "extensions": [
+      "./src/index.ts"
+    ]
+  },
+  "files": [
+    "src",
+    "kernel",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "keywords": [
+    "pi-package",
+    "pi-extension",
+    "rlm",
+    "recursive-language-model",
+    "python",
+    "repl",
+    "agent",
+    "long-context"
+  ],
+  "peerDependencies": {
+    "@earendil-works/pi-ai": "*",
+    "@earendil-works/pi-coding-agent": "*",
+    "@earendil-works/pi-tui": "*",
+    "typebox": "*"
+  },
+  "devDependencies": {
+    "typescript": "^5.5.0"
+  },
+  "scripts": {
+    "test": "python3 test/shim_smoke.py",
+    "typecheck": "tsc --noEmit"
+  }
+}

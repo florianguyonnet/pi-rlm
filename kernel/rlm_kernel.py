@@ -29,8 +29,15 @@ Protocol (host -> kernel):
   {"type": "exec", "id": int, "code": str}
   {"type": "set", "id": int, "name": str, "value": any}
   {"type": "vars_request", "id": int}
+  {"type": "snapshot_request", "id": int}   → {"type": "snapshot_done", ...}
   {"type": "rlm_response", "id": int, "ok": bool,
    "result"?: str, "error"?: str}
+  {"type": "refine_response", "id": int, "scheduled": bool, "reason"?: str}
+
+Snapshots: if PI_RLM_SNAPSHOT points at a path, the kernel restores
+picklable namespace values from it at boot (advertised in "ready") and
+writes it on snapshot_request. Only data is pickled — cell-defined
+functions/classes, modules and builtins are skipped.
 
 Concurrency note: the main thread is the only socket reader. rlm() calls
 (including from user-spawned threads) are serialized with a lock; while an
@@ -49,10 +56,15 @@ import traceback
 
 SOCKET_PATH = os.environ.get("PI_RLM_SOCKET", "")
 RLM_DEPTH = int(os.environ.get("PI_RLM_DEPTH", "0") or "0")
+SNAPSHOT_PATH = os.environ.get("PI_RLM_SNAPSHOT", "")
 
 # Cap repr() of trailing expressions. stdout/stderr are capped host-side.
 MAX_REPR_CHARS = 100_000
 VAR_SNAPSHOT_LIMIT = 200
+# Never pickle a single value larger than this.
+SNAPSHOT_VALUE_CAP = 64 * 1024 * 1024
+# Names injected by the host; never snapshotted.
+_HOST_NAMES = frozenset(("rlm", "refine", "user_prompt"))
 
 
 def _die(msg: str, code: int = 2) -> "None":
@@ -119,6 +131,33 @@ def rlm(prompt, context=None):
             # Anything else while waiting is unexpected; ignore it.
 
 
+def refine(instructions=None, global_=False):
+    """Schedule a harness refinement for when the current turn ends.
+
+    Returns {"scheduled": True} immediately, or {"scheduled": False,
+    "reason": ...}. Use after observing a repeated failure, a reusable
+    tactic, or a behavior policy worth persisting. global_=True targets
+    the cross-session harness store.
+    """
+    global _rlm_counter
+    with _rlm_lock:
+        _rlm_counter += 1
+        rid = _rlm_counter
+        _send({
+            "type": "refine_request",
+            "id": rid,
+            "instructions": None if instructions is None else str(instructions),
+            "global": bool(global_),
+        })
+        while True:
+            msg = _readline()
+            if msg.get("type") == "refine_response" and msg.get("id") == rid:
+                out = {"scheduled": bool(msg.get("scheduled"))}
+                if msg.get("reason"):
+                    out["reason"] = msg["reason"]
+                return out
+
+
 class _StreamProxy:
     """file-like object that buffers output and mirrors it to the host."""
 
@@ -149,7 +188,7 @@ class _StreamProxy:
             self.write(line)
 
 
-_NAMESPACE: dict = {"__name__": "__rlm__", "rlm": rlm}
+_NAMESPACE: dict = {"__name__": "__rlm__", "rlm": rlm, "refine": refine}
 
 
 def _execute(exec_id: int, code: str) -> dict:
@@ -217,12 +256,66 @@ def _vars_snapshot() -> list:
     return items
 
 
+def _snapshot() -> dict:
+    """Pickle the data values of the namespace to SNAPSHOT_PATH (atomic)."""
+    import pickle
+
+    if not SNAPSHOT_PATH:
+        return {"ok": False, "saved": [], "skipped": [], "error": "no snapshot path configured"}
+    payload = {}
+    saved, skipped = [], []
+    for name, value in list(_NAMESPACE.items()):
+        if name.startswith("__") or name in _HOST_NAMES:
+            continue
+        try:
+            blob = pickle.dumps(value, protocol=pickle.HIGHEST_PROTOCOL)
+        except Exception:
+            skipped.append(name)  # modules, cell-defined functions/classes, …
+            continue
+        if len(blob) > SNAPSHOT_VALUE_CAP:
+            skipped.append(name)
+            continue
+        payload[name] = value
+        saved.append(name)
+    try:
+        tmp = SNAPSHOT_PATH + ".tmp"
+        with open(tmp, "wb") as fh:
+            pickle.dump(payload, fh, protocol=pickle.HIGHEST_PROTOCOL)
+        os.replace(tmp, SNAPSHOT_PATH)
+    except OSError as exc:
+        return {"ok": False, "saved": [], "skipped": skipped, "error": str(exc)}
+    return {"ok": True, "saved": saved, "skipped": skipped}
+
+
+def _restore() -> list:
+    """Load a previous snapshot into the namespace. Returns restored names."""
+    import pickle
+
+    if not SNAPSHOT_PATH or not os.path.exists(SNAPSHOT_PATH):
+        return []
+    try:
+        with open(SNAPSHOT_PATH, "rb") as fh:
+            payload = pickle.load(fh)
+    except Exception:
+        return []
+    if not isinstance(payload, dict):
+        return []
+    restored = []
+    for name, value in payload.items():
+        if isinstance(name, str) and name.isidentifier() and name not in _HOST_NAMES:
+            _NAMESPACE[name] = value
+            restored.append(name)
+    return restored
+
+
 def main() -> None:
+    restored = _restore()
     _send({
         "type": "ready",
         "python": sys.version.split()[0],
         "pid": os.getpid(),
         "depth": RLM_DEPTH,
+        "restored": restored,
     })
     while True:
         try:
@@ -265,7 +358,12 @@ def main() -> None:
                 _send({"type": "vars", "id": mid, "vars": _vars_snapshot()})
             except Exception:
                 break
-        # rlm_response with no waiter is ignored.
+        elif mtype == "snapshot_request":
+            try:
+                _send({"type": "snapshot_done", "id": mid, **_snapshot()})
+            except Exception:
+                break
+        # rlm_response / refine_response with no waiter are ignored.
 
 
 if __name__ == "__main__":

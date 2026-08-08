@@ -29,6 +29,8 @@ export interface ExecResult {
 	cancelled: boolean;
 	/** the kernel was (re)booted for this cell — previous variables are gone */
 	restarted: boolean;
+	/** variables restored from the session snapshot (non-empty only on the first cell after a boot that restored) */
+	restoredVars: string[];
 }
 
 export interface ExecOptions {
@@ -48,11 +50,32 @@ export interface RlmReply {
 	error?: string;
 }
 
+export interface RefineRequest {
+	id: number;
+	instructions?: string | null;
+	global: boolean;
+}
+
+export interface RefineReply {
+	scheduled: boolean;
+	reason?: string;
+}
+
+export interface SnapshotReply {
+	ok: boolean;
+	saved?: string[];
+	skipped?: string[];
+	error?: string;
+}
+
 export interface KernelOptions {
 	pythonPath: string;
 	kernelPath: string;
 	depth: number;
+	/** namespace pickle path; kernel restores it at boot and writes it on snapshot() */
+	snapshotPath?: string;
 	onRlmRequest: (req: RlmRequest, signal?: AbortSignal) => Promise<RlmReply>;
+	onRefineRequest: (req: RefineRequest) => Promise<RefineReply>;
 }
 
 const BOOT_TIMEOUT_MS = 30_000;
@@ -81,6 +104,7 @@ export class KernelProcess {
 	private execCount = 0;
 	private rlmCount = 0;
 	private restarts = 0;
+	private restoredVars: string[] = [];
 
 	constructor(opts: KernelOptions) {
 		this.opts = opts;
@@ -97,6 +121,7 @@ export class KernelProcess {
 			execs: this.execCount,
 			rlmCalls: this.rlmCount,
 			restarts: this.restarts,
+			restored: this.restoredVars,
 			pid: this.proc?.pid,
 		};
 	}
@@ -153,12 +178,14 @@ export class KernelProcess {
 			});
 			this.server.on("error", (err) => this.settleBoot(err));
 			this.server.listen(this.socketPath, () => {
+				const env: NodeJS.ProcessEnv = {
+					...process.env,
+					PI_RLM_SOCKET: this.socketPath,
+					PI_RLM_DEPTH: String(this.opts.depth),
+				};
+				if (this.opts.snapshotPath) env.PI_RLM_SNAPSHOT = this.opts.snapshotPath;
 				const proc = spawn(this.opts.pythonPath, [this.opts.kernelPath], {
-					env: {
-						...process.env,
-						PI_RLM_SOCKET: this.socketPath,
-						PI_RLM_DEPTH: String(this.opts.depth),
-					},
+					env,
 					stdio: ["ignore", "pipe", "pipe"],
 				});
 				this.proc = proc;
@@ -215,13 +242,17 @@ export class KernelProcess {
 			return;
 		}
 		switch (msg.type as string) {
-			case "ready":
+			case "ready": {
 				this.ready = true;
-				this.pythonVersion = String((msg as unknown as { python?: string }).python ?? "");
+				const m = msg as unknown as { python?: string; restored?: string[] };
+				this.pythonVersion = String(m.python ?? "");
+				this.restoredVars = Array.isArray(m.restored) ? m.restored : [];
 				this.settleBoot();
 				break;
+			}
 			case "result":
 			case "set_done":
+			case "snapshot_done":
 				this.settleRequest((msg as unknown as { id: number }).id, msg);
 				break;
 			case "vars": {
@@ -249,6 +280,25 @@ export class KernelProcess {
 							id: m.id,
 							ok: false,
 							error: err instanceof Error ? err.message : String(err),
+						}),
+					);
+				break;
+			}
+			case "refine_request": {
+				const m = msg as unknown as RefineRequest;
+				this.opts
+					.onRefineRequest({
+						id: m.id,
+						instructions: m.instructions ?? undefined,
+						global: Boolean(m.global),
+					})
+					.then((reply) => this.send({ type: "refine_response", id: m.id, ...reply }))
+					.catch((err: unknown) =>
+						this.send({
+							type: "refine_response",
+							id: m.id,
+							scheduled: false,
+							reason: err instanceof Error ? err.message : String(err),
 						}),
 					);
 				break;
@@ -309,6 +359,7 @@ export class KernelProcess {
 	private async execInner(code: string, options: ExecOptions): Promise<ExecResult> {
 		await this.ensureStarted();
 		const restarted = this.lastExecGeneration !== -1 && this.lastExecGeneration !== this.generation;
+		const restoredVars = this.generation !== this.lastExecGeneration ? this.restoredVars : [];
 
 		const id = this.nextId++;
 		this.onStream = options.onStream ?? null;
@@ -346,6 +397,7 @@ export class KernelProcess {
 				result: result.result ?? null,
 				cancelled,
 				restarted,
+				restoredVars,
 			};
 		} finally {
 			if (killTimer) clearTimeout(killTimer);
@@ -371,6 +423,30 @@ export class KernelProcess {
 		return new Promise<VarInfo[]>((resolve, reject) => {
 			this.pending.set(id, { resolve: resolve as (v: unknown) => void, reject });
 			this.send({ type: "vars_request", id });
+		});
+	}
+
+	/** Persist picklable namespace values to the snapshot file. Best-effort. */
+	async snapshot(): Promise<SnapshotReply> {
+		if (!this.ready || !this.opts.snapshotPath) {
+			return { ok: false, error: "kernel not running or no snapshot path" };
+		}
+		const id = this.nextId++;
+		return new Promise<SnapshotReply>((resolve) => {
+			const timer = setTimeout(() => {
+				if (this.pending.delete(id)) resolve({ ok: false, error: "snapshot timed out" });
+			}, 15_000);
+			this.pending.set(id, {
+				resolve: (v: unknown) => {
+					clearTimeout(timer);
+					resolve(v as SnapshotReply);
+				},
+				reject: () => {
+					clearTimeout(timer);
+					resolve({ ok: false, error: "kernel went away" });
+				},
+			});
+			this.send({ type: "snapshot_request", id });
 		});
 	}
 

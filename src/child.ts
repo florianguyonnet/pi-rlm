@@ -1,13 +1,10 @@
 /**
- * runChildRlm — spawn a recursive sub-agent as a fresh `pi` process
- * (`--mode json -p --no-session`), the same pattern as pi's subagent
- * example extension.
+ * Child process plumbing: spawn `pi --mode json -p` and parse its JSONL
+ * event stream. Used by runChildRlm (recursive sub-agents, which reload
+ * this extension) and by the refinement harness (a plain tool-less child).
  *
- * The child loads this very extension with `--rlm`, so it is itself an RLM
- * (its kernel reports PI_RLM_DEPTH and may recurse further until the depth
- * budget is exhausted). Child stdout is parsed as JSONL events; the final
- * assistant text becomes the rlm() return value, and token usage is
- * accumulated so the ipython tool can report nested cost.
+ * Token usage is accumulated from assistant message_end events so callers
+ * can report nested cost.
  */
 
 import { spawn } from "node:child_process";
@@ -15,10 +12,26 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import type { Usage } from "@earendil-works/pi-ai";
 
-const MAX_PROMPT_BYTES = 1024 * 1024;
-const MAX_OUTPUT_CHARS = 64_000;
 const KILL_GRACE_MS = 5_000;
 const STDERR_CAP = 8_192;
+const MAX_PROMPT_BYTES = 1024 * 1024;
+const MAX_OUTPUT_CHARS = 64_000;
+
+export interface PiJsonRunOptions {
+	cwd: string;
+	env?: NodeJS.ProcessEnv;
+	signal?: AbortSignal;
+}
+
+export interface PiJsonRunResult {
+	ok: boolean;
+	output: string;
+	error?: string;
+	usage: Usage;
+	turns: number;
+	model?: string;
+	stopReason?: string;
+}
 
 export interface ChildRunResult {
 	ok: boolean;
@@ -70,7 +83,7 @@ export function addUsage(total: Usage, u: Partial<Usage> | undefined): void {
 	}
 }
 
-function getPiInvocation(args: string[]): { command: string; args: string[] } {
+export function getPiInvocation(args: string[]): { command: string; args: string[] } {
 	const currentScript = process.argv[1];
 	const isBunVirtualScript = currentScript?.startsWith("/$bunfs/root/");
 	if (currentScript && !isBunVirtualScript && fs.existsSync(currentScript)) {
@@ -83,42 +96,11 @@ function getPiInvocation(args: string[]): { command: string; args: string[] } {
 	return { command: "pi", args };
 }
 
-export async function runChildRlm(opts: ChildRunOptions): Promise<ChildRunResult> {
+/** Spawn `pi --mode json -p` with pre-built args and collect the final assistant text. */
+export async function runPiJson(args: string[], opts: PiJsonRunOptions): Promise<PiJsonRunResult> {
 	const usage = emptyUsage();
-	if (Buffer.byteLength(opts.prompt, "utf8") > MAX_PROMPT_BYTES) {
-		return {
-			ok: false,
-			output: "",
-			error: `rlm() prompt is ${Buffer.byteLength(opts.prompt, "utf8")} bytes; the limit is ${MAX_PROMPT_BYTES}. Pass smaller chunks.`,
-			usage,
-			turns: 0,
-		};
-	}
 
-	const args = [
-		"--mode",
-		"json",
-		"-p",
-		"--no-session",
-		// Don't inherit user/global extensions — a clean RLM child…
-		"--no-extensions",
-		// …except this one, which re-enables rlm() for deeper recursion.
-		"-e",
-		opts.extensionPath,
-		"--rlm",
-		"--rlm-max-depth",
-		String(opts.maxDepth),
-	];
-	if (opts.model) args.push("--model", opts.model);
-	args.push(opts.prompt);
-
-	const env = {
-		...process.env,
-		PI_RLM_DEPTH: String(opts.depth),
-		PI_RLM_MAX_DEPTH: String(opts.maxDepth),
-	};
-
-	return new Promise<ChildRunResult>((resolve) => {
+	return new Promise<PiJsonRunResult>((resolve) => {
 		let settled = false;
 		let buffer = "";
 		let stderr = "";
@@ -128,7 +110,7 @@ export async function runChildRlm(opts: ChildRunOptions): Promise<ChildRunResult
 		let stopReason: string | undefined;
 		let errorMessage: string | undefined;
 
-		const finish = (result: Omit<ChildRunResult, "usage" | "turns" | "model" | "stopReason">) => {
+		const finish = (result: Omit<PiJsonRunResult, "usage" | "turns" | "model" | "stopReason">) => {
 			if (settled) return;
 			settled = true;
 			resolve({ ...result, usage, turns, model, stopReason });
@@ -167,7 +149,7 @@ export async function runChildRlm(opts: ChildRunOptions): Promise<ChildRunResult
 		const invocation = getPiInvocation(args);
 		const proc = spawn(invocation.command, invocation.args, {
 			cwd: opts.cwd,
-			env,
+			env: opts.env ?? process.env,
 			stdio: ["ignore", "pipe", "pipe"],
 		});
 
@@ -188,9 +170,6 @@ export async function runChildRlm(opts: ChildRunOptions): Promise<ChildRunResult
 
 		proc.on("close", (code) => {
 			if (buffer.trim()) processLine(buffer);
-			if (output.length > MAX_OUTPUT_CHARS) {
-				output = `${output.slice(0, MAX_OUTPUT_CHARS)}\n... [rlm output truncated at ${MAX_OUTPUT_CHARS} chars]`;
-			}
 			if (errorMessage) {
 				finish({ ok: false, output, error: errorMessage });
 			} else if (code !== 0) {
@@ -216,4 +195,45 @@ export async function runChildRlm(opts: ChildRunOptions): Promise<ChildRunResult
 			else opts.signal.addEventListener("abort", kill, { once: true });
 		}
 	});
+}
+
+export async function runChildRlm(opts: ChildRunOptions): Promise<ChildRunResult> {
+	if (Buffer.byteLength(opts.prompt, "utf8") > MAX_PROMPT_BYTES) {
+		return {
+			ok: false,
+			output: "",
+			error: `rlm() prompt is ${Buffer.byteLength(opts.prompt, "utf8")} bytes; the limit is ${MAX_PROMPT_BYTES}. Pass smaller chunks.`,
+			usage: emptyUsage(),
+			turns: 0,
+		};
+	}
+
+	const args = [
+		"--mode",
+		"json",
+		"-p",
+		"--no-session",
+		// Don't inherit user/global extensions — a clean RLM child…
+		"--no-extensions",
+		// …except this one, which re-enables rlm() for deeper recursion.
+		"-e",
+		opts.extensionPath,
+		"--rlm",
+		"--rlm-max-depth",
+		String(opts.maxDepth),
+	];
+	if (opts.model) args.push("--model", opts.model);
+	args.push(opts.prompt);
+
+	const env = {
+		...process.env,
+		PI_RLM_DEPTH: String(opts.depth),
+		PI_RLM_MAX_DEPTH: String(opts.maxDepth),
+	};
+
+	const result = await runPiJson(args, { cwd: opts.cwd, env, signal: opts.signal });
+	if (result.output.length > MAX_OUTPUT_CHARS) {
+		result.output = `${result.output.slice(0, MAX_OUTPUT_CHARS)}\n... [rlm output truncated at ${MAX_OUTPUT_CHARS} chars]`;
+	}
+	return result;
 }

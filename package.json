@@ -1,6 +1,6 @@
 {
   "name": "pi-rlm",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Recursive Language Models for pi: a persistent Python REPL with rlm() sub-agent recursion, as a single extension",
   "license": "MIT",
   "type": "module",

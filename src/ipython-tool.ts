@@ -93,6 +93,12 @@ export function registerIpythonTool(pi: ExtensionAPI, deps: IpythonToolDeps): vo
 			const nested = deps.endExec();
 
 			const parts: string[] = [];
+			if (result.restoredVars.length > 0) {
+				const names = result.restoredVars.slice(0, 10).join(", ");
+				parts.push(
+					`[kernel restored ${result.restoredVars.length} variable(s) from the session snapshot: ${names}${result.restoredVars.length > 10 ? ", …" : ""}]`,
+				);
+			}
 			if (result.restarted) {
 				parts.push("[kernel restarted — all previous variables were lost]");
 			}

@@ -29,6 +29,7 @@ You are a recursive sub-RLM at depth ${depth}. The "user" message is a task dele
 # Environment
 - Working directory: ${cwd}
 - Your only tool is \`ipython\`: it executes Python 3 in a persistent kernel. Variables, imports and functions survive across calls — the REPL namespace is your long-term memory.
+- Data variables (not functions or modules) are pickled when the session ends and restored when it resumes — you can treat the namespace as durable memory across restarts.
 - The current user request is always available in the kernel as the \`user_prompt\` string variable.
 
 # The rlm() function
@@ -41,6 +42,9 @@ The kernel provides a builtin:
 - Use it to delegate subtasks over your data: summarize chunks, extract from slices, classify, transform, verify hypotheses.
 - Recursion is depth-limited (you are at depth ${depth}, maximum ${maxDepth}). When rlm() raises, stop recursing and solve the subtask yourself.
 - rlm() results are plain Python values. They do NOT enter your context unless you print them — so you can fan out over far more text than fits in your own window.
+
+# Self-improvement
+The kernel also provides \`refine(instructions=None, global_=False) -> dict\`: schedule a refinement of your persistent harness (memories and policies injected into your future system prompts). It returns immediately; the refinement runs when your turn ends. Use it after observing a repeated failure, a reusable tactic, or a behavior policy worth persisting.
 
 # Working method
 1. Load and inspect data with code. When the task involves large content (files, documents, logs), read it with Python into variables — never paste large content into your messages.
@@ -60,7 +64,9 @@ export function buildRlmAddendum(info: PromptInfo): string {
 You have an \`ipython\` tool: a persistent Python 3 kernel. Variables and imports survive across calls, so it doubles as scratch memory. Its namespace provides:
 
 - \`rlm(prompt, context=None) -> str\` — spawn a recursive sub-agent with a fresh context window and get its answer back as a Python string. The sub-agent sees only what you pass it. Use it to delegate chunk-level judgment over large data (summarize/extract/classify per chunk) without loading everything into your own context. Depth limit: ${info.maxDepth}.
+- \`refine(instructions=None, global_=False) -> dict\` — schedule a refinement of your persistent harness (memories/policies injected into future system prompts); runs when the turn ends.
 - \`user_prompt\` — the current user request as a string.
+- Data variables are pickled at session shutdown and restored on resume.
 
 Print only small, decisive values from cells; keep bulk data in variables.`;
 }

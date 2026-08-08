@@ -4,7 +4,7 @@
 
 The agent gets **one tool, `ipython`**: a persistent Python REPL whose namespace doubles as long-term memory. Inside that namespace lives `rlm(prompt, context=None)`, which spawns a **recursive sub-agent** (a fresh pi process with its own clean context window) and returns its answer as a plain Python string. Because sub-results land in REPL variables instead of the conversation, the agent can fan out over far more text than fits in its own context window.
 
-This is a port of the RLM capabilities of [prime-agent](https://github.com/PrimeIntellect-ai/prime-agent) (which vendors a whole pi fork to get them) onto pi's public extension API.
+This is a port of the RLM capabilities of [prime-agent](https://github.com/PrimeIntellect-ai/prime-agent) (which vendors a whole pi fork to get them) onto pi's public extension API — including the namespace snapshot and the continual harness (`/refine`).
 
 ```
 pi  ── ipython tool ──► KernelProcess (src/kernel.ts)
@@ -52,6 +52,24 @@ len(notes), sum(len(n) for n in notes)  # repr of trailing expr is returned
 
 `user_prompt` (the current user request) is injected into the namespace before each turn.
 
+### Namespace snapshots
+
+When the session ends, picklable data variables are pickled to `~/.pi/agent/pi-rlm/snapshots/<session-id>.pickle`; resuming the session restores them at kernel boot (functions, classes and modules are skipped — re-define those). `/new` starts fresh, `/rlm restart` wipes on purpose, ephemeral sessions (`--no-session`) skip persistence. Snapshots older than 30 days are garbage-collected.
+
+### Continual harness (`/refine`)
+
+pi-rlm ports prime-agent's refinement loop: persistent **memories** (reusable facts/tactics) and **policies** (behavior notes) that are injected into the system prompt on every turn.
+
+```
+/refine list                              # show current entries
+/refine prefer small diffs over rewrites  # refine now, session-scoped
+/refine global always verify with tests   # refine now, cross-session
+```
+
+From inside the kernel: `refine("create a memory about X", global_=True)` — returns immediately, the refinement runs when the turn settles (never mid-cell).
+
+A refinement spawns a tool-less child LLM that analyzes the recent trajectory and applies structured edits (create/update/delete). Local entries live in the pi session (survive `/resume`, branch with the session tree); global entries live in `~/.pi/agent/pi-rlm/harness.jsonl`.
+
 ### Recursion depth
 
 Root agent = depth 0; each `rlm()` child is parent depth + 1. Requests beyond the budget are refused in-kernel (`rlm()` raises, the model adapts). Default max depth: **2**.
@@ -70,6 +88,8 @@ Root agent = depth 0; each `rlm()` child is parent depth + 1. Requests beyond th
 | `/rlm status` | mode, depth, model for children, kernel stats |
 | `/rlm restart` | kill the kernel (next cell reboots with an empty namespace) |
 | `/rlm depth <n>` | session-scoped recursion budget |
+| `/refine [global] [instructions]` | run a harness refinement now |
+| `/refine list` | show harness entries |
 | `--rlm` | start in RLM mode |
 | `--rlm-max-depth <n>` | launch-scoped recursion budget |
 
@@ -80,11 +100,13 @@ Root agent = depth 0; each `rlm()` child is parent depth + 1. Requests beyond th
 - **Sub-agents are child pi processes** (`--mode json -p --no-session --no-extensions -e <this extension> --rlm`), the pattern from pi's subagent example. They inherit the session's model and may recurse until the depth budget runs out.
 - **Nested usage accounting**: child token/cost totals roll up onto the `ipython` tool result, so footer and `/session` totals include recursion.
 - **Compaction**: the kernel survives it; pi-rlm injects a namespace snapshot (variable names/types) after compaction so the model doesn't lose track of REPL state.
+- **Snapshots**: data survives restarts too — the namespace is pickled per session at shutdown and restored on resume.
 - `rlm()` results **never enter the parent's context** — only what cells print. That's the context-engineering point of RLM, and it falls out of the socket design for free.
+- **Need packages?** The kernel is stdlib-only by design, but nothing stops a cell from `import subprocess; subprocess.run([sys.executable, "-m", "pip", "install", "--user", "pandas"])`. A managed venv is deliberately out of scope.
 
 ### What a fork still gets you (and this doesn't)
 
-Honest list, for the prime-agent comparison: child sessions don't appear in pi's `/tree` or parent accounting UI (we roll usage up manually instead); no fork-server, so each child pays Python + pi cold start; child registry doesn't survive a daemon restart; per-cell cancellation is SIGINT-based and can't interrupt a blocked C call.
+Honest list, for the prime-agent comparison: child sessions don't appear in pi's `/tree` or parent accounting UI (we roll usage up manually instead); no fork-server, so each child pays Python + pi cold start; child registry doesn't survive a daemon restart; per-cell cancellation is SIGINT-based and can't interrupt a blocked C call; harness entries cover memories/policies only (no skill/subagent kinds, no rollback history).
 
 ## Development
 

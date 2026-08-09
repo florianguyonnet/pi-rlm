@@ -4,6 +4,12 @@
   "description": "Recursive Language Models for pi: a persistent Python REPL with rlm() sub-agent recursion, as a single extension",
   "license": "MIT",
   "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/florianguyonnet/pi-rlm.git"
+  },
+  "bugs": "https://github.com/florianguyonnet/pi-rlm/issues",
+  "homepage": "https://github.com/florianguyonnet/pi-rlm#readme",
   "publishConfig": {
     "access": "public"
   },

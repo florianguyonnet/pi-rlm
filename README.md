@@ -124,6 +124,15 @@ pi -e ./src/index.ts -p --no-session "Use ipython twice: x = sum of squares 0..9
 PI_RLM_MAX_DEPTH=0 pi -e ./src/index.ts --rlm -p --no-session "Try rlm('hi'), tell me what happens"
 ```
 
+## Releasing
+
+GitHub Actions publishes to npm on version tags (requires the `NPM_TOKEN` repository secret):
+
+```bash
+npm version patch        # bumps package.json, commits, tags vX.Y.Z
+git push --follow-tags   # the tag triggers the publish workflow
+```
+
 ## License
 
 MIT

@@ -133,6 +133,12 @@ npm version patch        # bumps package.json, commits, tags vX.Y.Z
 git push --follow-tags   # the tag triggers the publish workflow
 ```
 
+## Acknowledgments
+
+- [Recursive Language Models](https://alexzhang13.github.io/blog/2025/rlm/) — the RLM concept (Zhang et al.).
+- [prime-agent](https://github.com/PrimeIntellect-ai/prime-agent) (MIT, © Prime Intellect) — the product this ports to pi's extension API. pi-rlm reimplements the mechanism from scratch (different kernel architecture, rewritten prompts, own refinement store); no prime-agent code is copied.
+- [pi](https://github.com/earendil-works/pi) (MIT, © Mario Zechner) — the platform; the child-process spawn pattern comes from pi's subagent example extension.
+
 ## License
 
 MIT

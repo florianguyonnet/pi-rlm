@@ -22,9 +22,10 @@ pi  ── ipython tool ──► KernelProcess (src/kernel.ts)
 ## Install
 
 ```bash
-pi install /path/to/pi-rlm                 # local checkout
-pi install git:github.com/<you>/pi-rlm     # from git
-pi -e /path/to/pi-rlm/src/index.ts         # one-shot, no install
+pi install npm:@florianguyonnet/pi-rlm            # from npm (scoped: the bare `pi-rlm` name is taken)
+pi install git:github.com/florianguyonnet/pi-rlm  # from git
+pi install /path/to/pi-rlm                        # local checkout
+pi -e /path/to/pi-rlm/src/index.ts                # one-shot, no install
 ```
 
 Requires **Python 3** on `PATH` (stdlib only — no venv, no `pip install`). Override with `PI_RLM_PYTHON`.

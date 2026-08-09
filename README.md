@@ -22,13 +22,22 @@ pi  ── ipython tool ──► KernelProcess (src/kernel.ts)
 ## Install
 
 ```bash
-pi install npm:@florianguyonnet/pi-rlm            # from npm (scoped: the bare `pi-rlm` name is taken)
-pi install git:github.com/florianguyonnet/pi-rlm  # from git
-pi install /path/to/pi-rlm                        # local checkout
-pi -e /path/to/pi-rlm/src/index.ts                # one-shot, no install
+pi install npm:@florianguyonnet/pi-rlm
+```
+
+That's it — pi loads the extension in every session from then on. Check with `pi list`, remove with `pi remove npm:@florianguyonnet/pi-rlm`.
+
+Other sources work too:
+
+```bash
+pi install git:github.com/florianguyonnet/pi-rlm@v0.2.0  # git, pinned tag
+pi install /path/to/pi-rlm                               # local checkout
+pi -e /path/to/pi-rlm/src/index.ts                       # one-shot, no install
 ```
 
 Requires **Python 3** on `PATH` (stdlib only — no venv, no `pip install`). Override with `PI_RLM_PYTHON`.
+
+Verify it works: start `pi` and run `/rlm status` — you should see `RLM mode: OFF` plus kernel info. Then either ask for something Python-shaped in plain English (the `ipython` tool is already available), or start `pi --rlm` for the full RLM agent.
 
 ## Usage
 

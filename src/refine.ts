@@ -20,7 +20,7 @@ import { randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { runPiJson } from "./child.ts";
+import { childExtensionArgs, runPiJson } from "./child.ts";
 
 export type HarnessKind = "memory" | "prompt";
 export type HarnessScope = "local" | "global";
@@ -298,6 +298,7 @@ export async function runRefinement(opts: {
 		"--no-session",
 		"--no-extensions",
 		"--no-builtin-tools", // pure analysis: fast and cheap
+		...childExtensionArgs(),
 	];
 	if (opts.model) args.push("--model", opts.model);
 	args.push(

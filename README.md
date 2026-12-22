@@ -90,6 +90,18 @@ Root agent = depth 0; each `rlm()` child is parent depth + 1. Requests beyond th
 | per launch | `pi --rlm --rlm-max-depth 3` |
 | environment | `PI_RLM_MAX_DEPTH=3` (`0` disables recursion) |
 
+### Provider-extension models
+
+Children run with `--no-extensions`, which also strips extensions that register
+model providers (such as `pi-claude-bridge`). A parent on such a model would
+spawn children that exit with "Model not found". List those extensions in
+`PI_RLM_CHILD_EXTENSIONS` (comma-separated paths, `~/` expanded) and every
+`rlm()` and refinement child loads them with `-e`:
+
+```bash
+export PI_RLM_CHILD_EXTENSIONS=~/.pi/agent/npm/node_modules/pi-claude-bridge
+```
+
 ### Commands & flags
 
 | Command | Effect |

@@ -197,6 +197,23 @@ export async function runPiJson(args: string[], opts: PiJsonRunOptions): Promise
 	});
 }
 
+/**
+ * Extra extensions loaded into every child (`-e <path>` each), from the
+ * comma-separated paths in PI_RLM_CHILD_EXTENSIONS (`~/` expanded). Children
+ * run with --no-extensions, which also strips extensions that register model
+ * providers (e.g. pi-claude-bridge); without reloading those, a parent on such
+ * a model spawns children that exit with "Model not found".
+ */
+export function childExtensionArgs(env: NodeJS.ProcessEnv = process.env): string[] {
+	const home = env.HOME ?? "";
+	return (env.PI_RLM_CHILD_EXTENSIONS ?? "")
+		.split(",")
+		.map((entry) => entry.trim())
+		.filter(Boolean)
+		.map((entry) => (entry.startsWith("~/") ? path.join(home, entry.slice(2)) : entry))
+		.flatMap((extensionPath) => ["-e", extensionPath]);
+}
+
 export async function runChildRlm(opts: ChildRunOptions): Promise<ChildRunResult> {
 	if (Buffer.byteLength(opts.prompt, "utf8") > MAX_PROMPT_BYTES) {
 		return {
@@ -221,6 +238,7 @@ export async function runChildRlm(opts: ChildRunOptions): Promise<ChildRunResult
 		"--rlm",
 		"--rlm-max-depth",
 		String(opts.maxDepth),
+		...childExtensionArgs(),
 	];
 	if (opts.model) args.push("--model", opts.model);
 	args.push(opts.prompt);

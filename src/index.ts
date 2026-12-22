@@ -287,11 +287,13 @@ export default function (pi: ExtensionAPI) {
 
 	pi.on("before_agent_start", async (event, ctx) => {
 		captureContext(ctx);
-		const k = kernel;
-		if (k?.isReady) {
-			void k.setVar("user_prompt", event.prompt).catch(() => {});
-		} else {
-			pendingUserPrompt = event.prompt;
+		if (event.messageType === "user") {
+			const k = kernel;
+			if (k?.isReady) {
+				void k.setVar("user_prompt", event.prompt).catch(() => {});
+			} else {
+				pendingUserPrompt = event.prompt;
+			}
 		}
 		const info = { cwd: ctx.cwd, depth, maxDepth: getMaxDepth() };
 		const harness = buildHarnessSection(loadGlobalHarness(globalHarnessPath), loadLocalHarness(ctx));
